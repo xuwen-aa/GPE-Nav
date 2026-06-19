@@ -5,8 +5,8 @@ GPE-Nav Core Data Structures (Module-Agnostic Contract)
 These types are the CONTRACT between all modules:
 
     perception/  ->  graph/  ->  planner/  ->  labeling/ (Module 4)
-                                            \->  inference/ (Module 7)
-                                            \->  models/ (Module 5)
+                                            \\->  inference/ (Module 7)
+                                            \\->  models/ (Module 5)
 
 Design rules baked into this file:
 
@@ -144,7 +144,7 @@ class OccupancyMap:
         return 0 <= row < self.grid.shape[0] and 0 <= col < self.grid.shape[1]
 
     def known_cell_count(self) -> int:
-        """Used to compute Delta_A(f_k) = |M_after \ M_before|."""
+        r"""Used to compute Delta_A(f_k) = |M_after \ M_before|."""
         return int(np.count_nonzero(self.grid != CellState.UNKNOWN.value))
 
     def clone(self) -> "OccupancyMap":
