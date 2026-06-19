@@ -25,8 +25,8 @@ training:
   warmup_epochs: 5
 
   # Logging
-  log_interval: 10
-  eval_interval: 100
+  log_interval_steps: 10
+  eval_interval_steps: 100     # run validation every N training steps (not batches/epochs)
 
   # Output
   checkpoint_dir: "outputs/checkpoints/"

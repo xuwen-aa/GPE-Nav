@@ -13,6 +13,9 @@ data:
   collector: "random"         # random | nearest | max_area
 
   # Decision state snapshot frequency
+  # NOTE: early heuristic collector only. Strictly, snapshots should be taken
+  # at high-level decision points (frontier selection moments), not on a fixed
+  # low-level step interval. This field is a temporary convenience.
   decision_interval: 5        # take snapshot every N agent steps
   min_frontiers_for_snapshot: 2
 

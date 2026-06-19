@@ -8,6 +8,13 @@
 # may consume allenact-specific configuration.
 
 allenact:
+  # Verified compatibility gate (scripts/check_thor_compatibility.py)
+  compatibility_check:
+    status: "passed"
+    report_path: "outputs/compat/thor_compat_report.json"
+    ai2thor_version: "2.7.2"
+    scene_tested: "FloorPlan1"
+
   # Task and dataset
   task: "ObjectNavTask"
   dataset: "ithor"

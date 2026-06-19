@@ -14,7 +14,7 @@ rollout:
   beta: 0.1                   # Delta_A weight (normalized)
   gamma: 0.3                  # Delta_F weight (normalized)
   eta: 0.05                   # cost penalty (normalized)
-  lambda: 0.5                 # I_low penalty
+  lambda_low: 0.5             # I_low penalty (renamed from "lambda" to avoid Python keyword clash)
 
   # Low-utility threshold
   tau_area: 50               # Delta_A threshold for I_low

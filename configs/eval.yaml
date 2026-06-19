@@ -17,16 +17,19 @@ eval:
   h_nav_max: 200               # max low-level actions toward frontier
   max_steps_per_episode: 500
 
-  # Metrics
-  metrics:
+  # Metrics — split by evaluation scope
+  # objectnav_metrics: available during both standalone and AllenAct eval
+  objectnav_metrics:
     - sr                        # Success Rate
     - spl                       # SPL
     - avg_steps                 # Average Steps
     - avg_path_length           # Average Path Length
+    - frontier_switches         # Number of frontier switches
+  # ranking_metrics: only available when ground-truth labels exist (offline eval)
+  ranking_metrics:
     - rank_acc_1                # Rank Acc@1
     - rank_acc_3                # Rank Acc@3
     - ndcg_at_3                 # NDCG@3
-    - frontier_switches         # Number of frontier switches
 
   # Output
   output_dir: "outputs/eval_standalone/"
