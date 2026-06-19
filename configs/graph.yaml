@@ -1,0 +1,26 @@
+# Online Decision Graph configuration
+# ==================================================================
+# Used by graph/ module (Modules 2 & 3).
+
+graph:
+  # Node creation
+  min_decision_distance: 0.5   # metres between consecutive decision nodes
+  max_frontier_distance: 10.0  # metres, max distance for spatial edges
+
+  # Edge construction
+  spatial_edge_k: 3            # k-nearest spatial neighbors
+  spatial_edge_threshold: 5.0  # metres, max distance for spatial edges
+
+  # Low-utility (Module 3)
+  tau_area: 50                 # Delta_A threshold (cells)
+  delta_frontiers_threshold: 0
+  i_goal_required: false
+
+  # Feature dimensions (must match types.FeatureDims)
+  feature_dims:
+    frontier_position_dim: 3
+    frontier_normal_dim: 2
+    frontier_scale_dim: 1
+    frontier_visual_dim: 128
+    frontier_semantic_dim: 32
+    decision_pano_dim: 128

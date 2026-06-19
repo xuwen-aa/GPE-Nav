@@ -1,0 +1,36 @@
+# Training configuration
+# ==================================================================
+# Used by scripts/train_model.py (Module 6).
+
+training:
+  # Data
+  dataset_dir: "outputs/label_dataset/"
+  train_split: 0.8
+  val_split: 0.1
+  test_split: 0.1
+
+  # Optimization
+  batch_size: 32
+  learning_rate: 0.001
+  weight_decay: 0.0001
+  num_epochs: 100
+  grad_clip_norm: 1.0
+
+  # Loss
+  loss: "listmle"              # listmle | listnet | approx_ndcg | pairwise
+  listmle_m: 3                 # top-m for ListMLE@m
+
+  # Scheduler
+  lr_scheduler: "cosine"
+  warmup_epochs: 5
+
+  # Logging
+  log_interval: 10
+  eval_interval: 100
+
+  # Output
+  checkpoint_dir: "outputs/checkpoints/"
+  tensorboard_dir: "outputs/tensorboard/"
+
+  # Determinism
+  seed: 42

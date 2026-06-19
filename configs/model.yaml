@@ -1,0 +1,35 @@
+# GPE-Nav model configuration
+# ==================================================================
+# Used by models/ module (Module 5).
+
+model:
+  # Architecture
+  encoder: "multi_relation_gnn"
+  num_layers: 3
+  hidden_dim: 256
+
+  # Goal conditioning
+  conditioning: "film"          # FiLM | concat | none
+  num_categories: 100
+  category_embedding_dim: 64
+
+  # GNN encoder
+  gnn:
+    node_encoder_hidden: 128
+    edge_encoder_hidden: 64
+    message_passing_steps: 3
+    aggregation: "mean"
+
+  # Value head
+  value_head:
+    hidden_dims: [128, 64]
+    dropout: 0.1
+
+  # Feature dimensions (must match types.FeatureDims)
+  feature_dims:
+    frontier_position_dim: 3
+    frontier_normal_dim: 2
+    frontier_scale_dim: 1
+    frontier_visual_dim: 128
+    frontier_semantic_dim: 32
+    decision_pano_dim: 128

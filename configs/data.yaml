@@ -1,0 +1,24 @@
+# Data collection configuration
+# ==================================================================
+# Used by scripts/collect_snapshots.py to generate DecisionState
+# snapshots for Module 4 labeling.
+
+data:
+  # Input
+  scenes: []
+  target_categories: []
+  episodes_per_scene: 50
+
+  # Snapshot collection policy (heuristic, not learned)
+  collector: "random"         # random | nearest | max_area
+
+  # Decision state snapshot frequency
+  decision_interval: 5        # take snapshot every N agent steps
+  min_frontiers_for_snapshot: 2
+
+  # Output
+  output_dir: "outputs/snapshots/"
+  snapshot_prefix: "snapshot"
+
+  # Determinism
+  seed: 42

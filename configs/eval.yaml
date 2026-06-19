@@ -1,0 +1,36 @@
+# Evaluation configuration
+# ==================================================================
+# Used by scripts/evaluate.py (Module 7).
+
+eval:
+  # Model
+  checkpoint_path: "outputs/checkpoints/best.pt"
+
+  # Evaluation protocol
+  mode: "standalone"            # standalone | allenact
+  scenes: []
+  target_categories: []
+  episodes_per_scene: 20
+
+  # Inference
+  k_max: 10                    # max frontiers for ranking
+  h_nav_max: 200               # max low-level actions toward frontier
+  max_steps_per_episode: 500
+
+  # Metrics
+  metrics:
+    - sr                        # Success Rate
+    - spl                       # SPL
+    - avg_steps                 # Average Steps
+    - avg_path_length           # Average Path Length
+    - rank_acc_1                # Rank Acc@1
+    - rank_acc_3                # Rank Acc@3
+    - ndcg_at_3                 # NDCG@3
+    - frontier_switches         # Number of frontier switches
+
+  # Output
+  output_dir: "outputs/eval_standalone/"
+  save_episode_logs: true
+
+  # Determinism
+  seed: 42

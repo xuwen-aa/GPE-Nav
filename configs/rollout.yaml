@@ -1,0 +1,31 @@
+# Counterfactual rollout configuration
+# ==================================================================
+# Used by scripts/build_labels.py (Module 4) for progress-based
+# oracle label generation.
+
+rollout:
+  # Rollout budget
+  h_nav_max: 200             # max low-level actions per rollout
+  h_obs: 12                  # observation routine action count
+  k_max: 10                  # max frontiers to evaluate per state
+
+  # Utility weights (U(f_k) components)
+  alpha: 1.0                  # I_goal weight
+  beta: 0.1                   # Delta_A weight (normalized)
+  gamma: 0.3                  # Delta_F weight (normalized)
+  eta: 0.05                   # cost penalty (normalized)
+  lambda: 0.5                 # I_low penalty
+
+  # Low-utility threshold
+  tau_area: 50               # Delta_A threshold for I_low
+
+  # Ranking
+  soft_label_temperature: 1.0  # softmax temperature for q
+  min_frontiers_for_ranking: 2
+
+  # Cache
+  use_cache: true
+  cache_dir: "outputs/label_cache/"
+
+  # Output
+  output_dir: "outputs/label_dataset/"

@@ -1,0 +1,25 @@
+# AllenAct / objectnav_baselines experiment shell configuration
+# ==================================================================
+# This file configures the AllenAct evaluation loop used as the
+# ObjectNav experiment shell for GPE-Nav.
+#
+# GPE-Nav methods (perception, graph, planner, model) MUST NOT
+# read from this file. Only adapters/ and evaluation/run_eval_allenact.py
+# may consume allenact-specific configuration.
+
+allenact:
+  # Task and dataset
+  task: "ObjectNavTask"
+  dataset: "ithor"
+  scenes: []
+  target_categories: []
+
+  # Evaluation
+  max_steps: 500
+  num_episodes: 100
+
+  # Baseline configs (for reference/reproduction)
+  baseline: "gpe_nav"  # gpe_nav | rand | nearest | max_area | semexp | ddppo
+
+  # Output
+  output_dir: "outputs/eval_allenact/"
