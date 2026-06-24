@@ -9,7 +9,7 @@ This is the entry point that both labeling/rollout.py and
 inference/agent.py call.  It is deterministic and stateless beyond
 the graph it mutates.
 
-Module 3's ``mark_low_utility()`` is stubbed with NotImplementedError.
+Module 3's ``mark_low_utility()`` delegates to ``LowUtilityManager``.
 """
 
 from __future__ import annotations
@@ -18,23 +18,29 @@ from typing import List, Optional
 
 from core.types import (
     DecisionGraph,
-    DecisionNode,
     FrontierFeatures,
     Observation,
     Pose,
 )
 from graph.decision_graph import DecisionGraphConfig, DecisionGraphManager
+from graph.low_utility import LowUtilityConfig, LowUtilityManager
 
 
 class GraphUpdater:
-    """Orchestrates one ``update_graph()`` step.
+    """Orchestrates ``update_graph()`` and ``mark_low_utility()``.
 
-    Wraps a ``DecisionGraphManager`` and calls its primitives in the
-    correct order.  This is the class that fulfills ``GraphInterface``.
+    Wraps ``DecisionGraphManager`` for Module 2 operations and
+    ``LowUtilityManager`` for Module 3 operations.  This class fulfills
+    the full ``GraphInterface``.
     """
 
-    def __init__(self, config: Optional[DecisionGraphConfig] = None) -> None:
+    def __init__(
+        self,
+        config: Optional[DecisionGraphConfig] = None,
+        low_utility_config: Optional[LowUtilityConfig] = None,
+    ) -> None:
         self.manager = DecisionGraphManager(config)
+        self.low_utility_manager = LowUtilityManager(low_utility_config)
 
     # -----------------------------------------------------------------
     # GraphInterface.update_graph
@@ -98,7 +104,7 @@ class GraphUpdater:
         return graph
 
     # -----------------------------------------------------------------
-    # Module 3 stub
+    # Module 3 — delegates to LowUtilityManager
     # -----------------------------------------------------------------
 
     def mark_low_utility(
@@ -111,8 +117,21 @@ class GraphUpdater:
         tau_area: int,
         step_index: int,
     ) -> DecisionGraph:
-        """Stub — full implementation belongs to Module 3."""
-        raise NotImplementedError("Module 3 implements low-utility modeling.")
+        """Evaluate low-utility rule and mutate the graph if triggered.
+
+        The explicit *tau_area* from ``GraphInterface`` is forwarded as an
+        override so that the caller controls the threshold, not just the
+        config file.
+        """
+        return self.low_utility_manager.mark_low_utility(
+            graph=graph,
+            source_decision_id=source_decision_id,
+            delta_area=delta_area,
+            delta_frontiers=delta_frontiers,
+            i_goal=i_goal,
+            step_index=step_index,
+            tau_area_override=tau_area,
+        )
 
     # -----------------------------------------------------------------
     # Internal helpers
