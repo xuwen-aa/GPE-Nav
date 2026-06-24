@@ -72,17 +72,79 @@
 
 ## Module 3: Low-Utility Region Modeling
 
-**状态：** 未开始
+**状态：** v1 skeleton 完成，接口闭环，smoke test 通过
 
-**日期：** —
+**日期：** 2026-06-19
+
+**已具备：**
+- `LowUtilityConfig` — 可配置阈值（`tau_area` / `delta_frontiers_eq` / `require_i_goal_false` / `fail_edge_weight`）
+- `LowUtilityManager`：
+  - `is_low_utility()` 谓词（支持 `tau_area_override`）
+  - `make_low_utility_node_id()` 确定性 ID 生成
+  - `add_low_utility_node()` / `add_fail_edge()` 幂等写入（含 `ValueError` 防御）
+  - `mark_low_utility()` 高层入口 — low-utility 时建 node + fail edge，非 low-utility 时仅刷新 metadata（含 `last_low_utility_id = None` 防残留）
+- `GraphUpdater.mark_low_utility()` 从 stub 接入 `LowUtilityManager`，`tau_area` 通过 interface 参数覆盖 config
+- `smoke_test_module3.py` 6 项断言全通过
+- Module 2 smoke test 回归无破坏
+
+**当前占位 / 简化项：**
+
+| 占位项 | 位置 | 说明 |
+|--------|------|------|
+| `fail_edge_weight` 固定 1.0 | `low_utility.py` | 后续可根据 rollout cost 或 distance 动态赋值 |
+| 无 multi-step low-utility 聚合 | — | 当前逐次独立判定，未做连续 low-utility region 合并 |
+
+**下一步：**
+- 实现 Module 4：Progress-Based Oracle Label Generation
+- 或先写 local planner（`planner/local_planner.py`）
 
 ---
 
 ## Module 4: Progress-Based Oracle Label Generation
 
-**状态：** 未开始
+**状态：** v1 skeleton 完成，接口闭环，smoke test 通过
 
-**日期：** —
+**日期：** 2026-06-19
+
+**已具备：**
+- `labeling/progress_metrics.py`：
+  - `ProgressMetrics` / `ProgressMetricConfig`
+  - `compute_delta_area()` — before-UNKNOWN ∩ after-known 统计
+  - `compute_delta_frontiers()` — net ACTIVE frontier 变化（floor at 0）
+  - `compute_i_low()` — 可观测低收益规则
+  - `build_progress_metrics()` — 聚合入口
+- `labeling/utility.py`：
+  - `UtilityConfig` — weights + temperature（对应 `configs/rollout.yaml`）
+  - `compute_utilities()` — U = α·I_goal + β·ΔA + γ·ΔF − η·C − λ·I_low（ΔA/ΔF/C 先 min-max normalize）
+  - `utilities_to_ranking()` — descending utility, idx tie-break, deterministic
+  - `utilities_to_soft_labels()` — softmax with temperature, ValueError on T ≤ 0
+  - `minmax_normalize()` — all-same → zeros 防御
+- `labeling/oracle_labeler.py`：
+  - `OracleLabelerConfig` / `FrontierRolloutResult`
+  - `ProgressOracleLabeler.evaluate_frontier()` — 在 `state_manager.branch()` 内执行 counterfactual rollout
+  - planner 失败 → 提前返回 `reached=False, i_low=True`，不执行任何 env step
+  - env.step 防守式 try/except → `error="env_step_failed: ..."`
+  - `_get_latest_observation()` 5 级 fallback 获取 Observation
+  - 执行后调用 `perception.update_occupancy()` + `detect_frontiers(latest_obs.pose)`
+  - cost 为实际执行的低层 step 数（不重复加 planner cost）
+- `labeling/sample_builder.py`：
+  - `SampleBuilderConfig` — `min_frontiers_for_ranking=2`
+  - `TrainingSampleBuilder.build_sample()` — state + rollout results → `TrainingSample`
+  - K < 2 → 返回 None
+- `smoke_test_module4.py` 12 项断言全通过（含 planner fail early return + update_occupancy called 两项 oracle labeler 集成测试）
+
+**当前占位 / 简化项：**
+
+| 占位项 | 位置 | 说明 |
+|--------|------|------|
+| `target_visible` 依赖 evaluation 模块 | `oracle_labeler.py` | import 含 graceful fallback；AI2-THOR 环境下已验证通过 |
+| `_get_latest_observation` fallback 较粗糙 | `oracle_labeler.py` | 5 级 fallback 覆盖了常用 env 接口，但真实 AI2-THOR step("Pass") 返回的 dict 需再确认 |
+| counterfactual rollout 未与真实 planner 联调 | `oracle_labeler.py` | smoke test 用 FakePlanner；需 `planner/local_planner.py` 实现后联调 |
+| `TrainingSample.config_hash` / `code_version` 未填充 | `sample_builder.py` | 当前为空字符串，后续接入 git hash 和 config hash |
+
+**下一步：**
+- 实现 `planner/local_planner.py`
+- 或实现 Module 5：Goal-Conditioned Frontier Ranking Model
 
 ---
 
@@ -120,7 +182,7 @@
 | `adapters/thor_env_adapter.py` | 完成 | 2026-06-17 | AI2-THOR EnvInterface 实现，smoke test 通过 |
 | `adapters/agent_task_adapter.py` | 未开始 | — | 后续 AllenAct eval 接入阶段 |
 | `scripts/check_thor_compatibility.py` | 完成 | 2026-06-17 | 环境前置检查脚本 |
-| `evaluation/success_criterion.py` | 未开始 | — | — |
+| `evaluation/success_criterion.py` | 完成 | 2026-06-19 | `target_visible()` 已实现并自测通过，被 Module 4 复用 |
 | `evaluation/run_eval_standalone.py` | 未开始 | — | — |
 | `tests/` | 未开始 | — | 5 个必须通过的测试尚未实现 |
 | `.gitignore` | 完成 | 2026-06-19 | `__pycache__/` `*.pyc` `.venv/` `outputs/` |
@@ -136,10 +198,13 @@ Gate 1: AI2-THOR / AllenAct compatibility check    passed  (2026-06-17)
 Gate 2: ThorEnvAdapter smoke test                  passed  (2026-06-17)
 Gate 3: Standalone evaluation loop                 passed  (2026-06-17)
 Gate 4: Module 1 skeleton + smoke test             passed  (2026-06-19)
-Gate 5: StateManager / snapshot / restore / branch  not started
-Gate 6: Restore consistency test                    not started
-Gate 7: Label determinism test                      not started
-Gate 8: Prefilter consistency test                  not started
-Gate 9: Planner shared-path test                    not started
-Gate 10: Train/inference consistency test           not started
+Gate 5: Module 2 graph construction + smoke test    passed  (2026-06-19)
+Gate 6: Module 3 low-utility modeling + smoke test  passed  (2026-06-19)
+Gate 7: Module 4 oracle labeling + smoke test       passed  (2026-06-19)
+Gate 8: StateManager / snapshot / restore / branch   not started
+Gate 9: Restore consistency test                     not started
+Gate 10: Label determinism test                      not started
+Gate 11: Prefilter consistency test                  not started
+Gate 12: Planner shared-path test                    not started
+Gate 13: Train/inference consistency test            not started
 ```
