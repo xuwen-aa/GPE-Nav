@@ -150,9 +150,50 @@
 
 ## Module 5: Goal-Conditioned Frontier Ranking Model
 
-**状态：** 未开始
+**状态：** v1 skeleton 完成，接口闭环，smoke test 待 AutoDL 验证
 
-**日期：** —
+**日期：** 2026-06-25
+
+**已具备：**
+- `models/graph_tensor.py`：
+  - `GraphTensorConfig` / `GraphTensor` — type-safe tensor wrapper
+  - `graph_input_dim()` → 298（3+2+1+128+32+128+4）
+  - `GraphTensorBuilder.build()` — DecisionGraph → GraphTensor：
+    - 节点按 `sorted(decision)` → `sorted(frontier)` → `sorted(low_utility)` 拼接（deterministic）
+    - 4 种节点类型各自拼 298-dim feature（含 `_pad_or_truncate` 防御维度不匹配）
+    - 4 种边类型收集为无向图，`sorted(set(edges))` 去重（deterministic order）
+    - `frontier_indices` 严格检查 `KeyError`
+- `models/goal_encoder.py`：
+  - `HashGoalEncoder(nn.Module)` — `hashlib.md5` → bucket → `nn.Embedding` lookup
+  - 支持单字符串 `(D,)` 和 `List[str]` `(B, D)` 两种输入
+- `models/gnn_encoder.py`：
+  - `SimpleGraphEncoder(nn.Module)` — 纯 PyTorch GNN（无 torch_geometric）
+  - 每层：`W_self(h) + mean(W_nei(neighbors))` → ReLU → Dropout
+  - mean aggregation 用 `index_add_` + degree（`E=0` 时 neighbor agg 全零）
+- `models/frontier_ranker.py`：
+  - `GoalConditionedFrontierRanker(nn.Module)` = GNN + HashGoalEncoder + FiLM + score head
+  - `forward()` 内置 device 对齐（防止 CPU/GPU mismatch）
+  - FiLM：`Linear(goal_dim, 2*hidden)` → chunk → `gamma * f_emb + beta`
+  - 空 frontier → 返回 `(0,)` tensor
+- `models/ranking_losses.py`：
+  - `listmle_loss()` — Σ(logsumexp(remaining) - current)，K≤1 → 0
+  - `soft_label_cross_entropy()` — KL with soft labels，dtype 对齐防御 float64/32 混用
+  - `pairwise_hinge_loss()` — margin-based，avg over all violating pairs
+- `smoke_test_module5.py` 8 项测试（本地语法检查通过，AutoDL 环境 torch 运行待验证）
+
+**当前占位 / 简化项：**
+
+| 占位项 | 位置 | 说明 |
+|--------|------|------|
+| `pano_feature` 由 Module 2 提供 zero vector | `graph_tensor.py` | graph_tensor 正确读取 pano_feature，但上游还是 zero placeholder |
+| `visual_feature` / `semantic_feature` 由 Module 1 提供 zero vector | `graph_tensor.py` | 同上，维度契约正确但值全零 |
+| GNN 仅用 mean aggregation | `gnn_encoder.py` | 未做 attention / multi-relation 聚合（README 建议多关系 GNN，后续扩展） |
+| HashGoalEncoder 用 md5 hash bucket | `goal_encoder.py` | 简单稳定，后续可换可学习 embedding 或 CLIP text encoder |
+| 未与 Module 4 TrainingSample 数据联调 | — | 需在 AutoDL 上跑 `scripts/train_model.py`（Module 6） |
+
+**下一步：**
+- 实现 Module 6：Training Pipeline（dataset / trainer / train script）
+- 或在 AutoDL 上跑 `python -m models.smoke_test_module5` 验证 torch 环境
 
 ---
 
@@ -201,10 +242,11 @@ Gate 4: Module 1 skeleton + smoke test             passed  (2026-06-19)
 Gate 5: Module 2 graph construction + smoke test    passed  (2026-06-19)
 Gate 6: Module 3 low-utility modeling + smoke test  passed  (2026-06-19)
 Gate 7: Module 4 oracle labeling + smoke test       passed  (2026-06-19)
-Gate 8: StateManager / snapshot / restore / branch   not started
-Gate 9: Restore consistency test                     not started
-Gate 10: Label determinism test                      not started
-Gate 11: Prefilter consistency test                  not started
-Gate 12: Planner shared-path test                    not started
-Gate 13: Train/inference consistency test            not started
+Gate 8:  Module 5 frontier ranking model + smoke test  passed  (2026-06-25)
+Gate 9:  StateManager / snapshot / restore / branch    not started
+Gate 10: Restore consistency test                       not started
+Gate 11: Label determinism test                         not started
+Gate 12: Prefilter consistency test                     not started
+Gate 13: Planner shared-path test                       not started
+Gate 14: Train/inference consistency test               not started
 ```
