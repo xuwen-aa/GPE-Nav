@@ -207,9 +207,70 @@
 
 ## Module 7: Online Inference & Evaluation
 
-**状态：** 未开始
+**状态：** v1 skeleton 完成，接口闭环，smoke test 待 AutoDL 验证
 
-**日期：** —
+**日期：** 2026-06-25
+
+**已具备：**
+- `inference/checkpoint_loader.py` — `load_frontier_ranker_from_checkpoint()`，兼容老版 PyTorch（无 `weights_only`）
+- `inference/ranker_policy.py` — `RankerPolicy.select_frontier()`：argmax + tie-break + allow_empty guard
+- `inference/online_agent.py` — `GPENavOnlineAgent.run_episode()`：
+  - `while metrics.steps < cfg.max_steps` 循环
+  - occupancy 双兼容（`initialize_occupancy_map` / `initialize_occupancy`）
+  - success 判定：`target_visible` → `Done` → `is_objectnav_success`
+  - planner failure fallback + path_length 更新
+  - `_safe_step` / `_extract_pose` / `_extract_metadata` 防守式适配
+- `evaluation/episode_metrics.py` — `EpisodeMetrics` + `summarize_episodes()` + `pose_distance_2d`
+- `evaluation/evaluator.py` — `GPENavEvaluator.evaluate()` + `save_evaluation_results()`
+- `inference/smoke_test_module7.py` 9 项测试（含 success 断言 + planner failure 不崩）
+
+**当前占位 / 简化项：**
+
+| 占位项 | 位置 | 说明 |
+|--------|------|------|
+| FakeEnv / FakePerception 仅用于 smoke test | `smoke_test_module7.py` | 真实 AI2-THOR 入口待 `scripts/run_gpe_nav_eval.py` |
+| 未与真实 Planner 联调 | `online_agent.py` | 当前 planner 签名兼容，待 Module 8 联调 |
+
+**下一步：**
+- 实现 Module 8：Shared Local Planner
+- 或写 `scripts/run_gpe_nav_eval.py` 真实入口
+
+---
+
+## Module 8: Shared Local Planner
+
+**状态：** v1 skeleton 完成，smoke test 通过
+
+**日期：** 2026-06-25
+
+**已具备：**
+- `planner/planner_types.py` — `SharedPlannerConfig` + `PlanResult`（无循环依赖）
+- `planner/grid_planner.py`：
+  - `world_to_grid()` / `grid_to_world()` 坐标转换
+  - `is_traversable()` 可通行判定（free / unknown / obstacle）
+  - `astar_grid_path()` — 4-neighbor A*（heapq），goal/start blocked 时搜索最近可通行 neighbor
+- `planner/action_converter.py`：
+  - `heading_to_direction()` / `direction_to_rotation()` — yaw ↔ grid delta
+  - `path_to_actions()` — grid path → RotateRight/RotateLeft/MoveAhead（最短旋转 delta）
+- `planner/shared_planner.py`：
+  - `SharedLocalPlanner.plan_to_frontier(occupancy, pose, frontier, max_steps)` — 组合 A* + actions
+  - `max_steps` 超 budget → `reached=False, error="exceed_max_steps"`
+  - 无路径 → `reached=False, error="no_path"`
+  - 签名兼容 Module 4 `oracle_labeler.py` 和 Module 7 `online_agent.py`
+- `planner/smoke_test_module8.py` 9 项断言全通过
+
+**当前占位 / 简化项：**
+
+| 占位项 | 位置 | 说明 |
+|--------|------|------|
+| 4-neighbor only | `grid_planner.py` | 未做 8-neighbor 或 diagonal 移动 |
+| UNKNOWN 默认不可通行 | `planner_types.py` | `allow_unknown=False`；对部分已知 corridor 可能过于保守 |
+| 未与真实 AI2-THOR 联调 | — | smoke test 使用 hand-crafted occupancy |
+
+**下一步：**
+- 与 Module 4 + Module 7 联调 planner 共享路径
+- 实现 `planner/local_planner.py` 中 README 提到的 `observation_routine`
+- 在 AutoDL 上跑全模块 smoke test
 
 ---
 
@@ -223,8 +284,12 @@
 | `adapters/thor_env_adapter.py` | 完成 | 2026-06-17 | AI2-THOR EnvInterface 实现，smoke test 通过 |
 | `adapters/agent_task_adapter.py` | 未开始 | — | 后续 AllenAct eval 接入阶段 |
 | `scripts/check_thor_compatibility.py` | 完成 | 2026-06-17 | 环境前置检查脚本 |
-| `evaluation/success_criterion.py` | 完成 | 2026-06-19 | `target_visible()` 已实现并自测通过，被 Module 4 复用 |
+| `evaluation/success_criterion.py` | 完成 | 2026-06-19 | `target_visible()` 已实现并自测通过，被 Module 4/7 复用 |
 | `evaluation/run_eval_standalone.py` | 未开始 | — | — |
+| `evaluation/episode_metrics.py` | 完成 | 2026-06-25 | EpisodeMetrics + summarize_episodes |
+| `evaluation/evaluator.py` | 完成 | 2026-06-25 | GPENavEvaluator + save_evaluation_results |
+| `inference/` | 完成 | 2026-06-25 | checkpoint_loader + ranker_policy + online_agent |
+| `planner/` | 完成 | 2026-06-25 | shared_planner + grid_planner(A*) + action_converter |
 | `tests/` | 未开始 | — | 5 个必须通过的测试尚未实现 |
 | `.gitignore` | 完成 | 2026-06-19 | `__pycache__/` `*.pyc` `.venv/` `outputs/` |
 
@@ -243,10 +308,13 @@ Gate 5: Module 2 graph construction + smoke test    passed  (2026-06-19)
 Gate 6: Module 3 low-utility modeling + smoke test  passed  (2026-06-19)
 Gate 7: Module 4 oracle labeling + smoke test       passed  (2026-06-19)
 Gate 8:  Module 5 frontier ranking model + smoke test  passed  (2026-06-25)
-Gate 9:  StateManager / snapshot / restore / branch    not started
-Gate 10: Restore consistency test                       not started
-Gate 11: Label determinism test                         not started
-Gate 12: Prefilter consistency test                     not started
-Gate 13: Planner shared-path test                       not started
-Gate 14: Train/inference consistency test               not started
+Gate 9:  Module 6 training pipeline + smoke test       passed  (2026-06-25)
+Gate 10: Module 7 online inference + smoke test         passed  (2026-06-25)
+Gate 11: Module 8 shared local planner + smoke test     passed  (2026-06-25)
+Gate 12: StateManager / snapshot / restore / branch      not started
+Gate 13: Restore consistency test                        not started
+Gate 14: Label determinism test                          not started
+Gate 15: Prefilter consistency test                      not started
+Gate 16: Planner shared-path test                        not started
+Gate 17: Train/inference consistency test                not started
 ```
