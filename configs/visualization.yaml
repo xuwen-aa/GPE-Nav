@@ -1,0 +1,25 @@
+# Visualization configuration
+# ==================================================================
+# Controls rendering of experiment figures and videos.
+
+case_study:
+  enabled: true
+  max_cases: 5
+  save_topdown_map: true
+  save_egocentric_frames: true
+  save_graph_overlay: true
+  save_score_bar: true
+
+video:
+  enabled: false
+  save_first_person: true
+  save_third_person: false
+  fps: 10
+  resolution: [640, 480]
+
+topdown:
+  draw_trajectory: true
+  draw_frontiers: true
+  draw_selected_frontier: true
+  draw_low_utility_regions: true
+  draw_target_visible_point: true
