@@ -190,21 +190,28 @@ class ThorEnvAdapter:
         return reachable
 
     def teleport(self, pose: Pose) -> Observation:
-        """Restore pose using AI2-THOR 2.7.2-compatible TeleportFull.
+        """Restore pose via AI2-THOR TeleportFull.
 
-        The dict-style TeleportFull signature may raise NullReferenceException
-        in ai2thor==2.7.2. The compatibility check verified that x/y/z +
-        rotation-y + horizon style works.
+        Uses dict-style rotation + standing to be compatible with
+        AI2-THOR >= 5.0.0 (CloudRendering / default).
         """
+        standing = bool(getattr(pose, "standing", True))
         self._last_event = self.controller.step(
             action="TeleportFull",
             x=float(pose.x),
             y=float(pose.y),
             z=float(pose.z),
-            rotation=float(pose.rotation_y),
+            rotation=dict(x=0.0, y=float(pose.rotation_y), z=0.0),
             horizon=float(pose.horizon),
+            standing=standing,
         )
-        self._step_index += 1
+        if not self._last_event.metadata.get("lastActionSuccess", True):
+            err = self._last_event.metadata.get("errorMessage", "unknown")
+            raise RuntimeError(
+                f"TeleportFull failed: {err}"
+            )
+        # teleport is a restore operation, not a real action — do NOT
+        # increment _step_index.
         return self._event_to_observation(self._last_event)
 
     def stop(self) -> None:

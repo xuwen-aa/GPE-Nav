@@ -278,8 +278,17 @@ class DecisionGraphManager:
                 existing.status = FrontierStatus.ACTIVE
                 existing.discovered_by = decision_node_id
             else:
-                # New frontier — assign a fresh id
-                assigned_id = self.make_frontier_id(step_index, local_idx)
+                # New frontier — keep existing id if available and not
+                # already in the graph; otherwise generate a fresh one.
+                if (
+                    f_in.frontier_id
+                    and f_in.frontier_id not in graph.frontier_nodes
+                ):
+                    assigned_id = f_in.frontier_id
+                else:
+                    assigned_id = self.make_frontier_id(
+                        step_index, local_idx
+                    )
                 new_count += 1
                 f_in.frontier_id = assigned_id
                 f_in.status = FrontierStatus.ACTIVE
