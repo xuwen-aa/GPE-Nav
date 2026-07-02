@@ -77,6 +77,23 @@ class ThorEnvConfig:
     # Recreating is slower but can be more robust across older AI2-THOR releases.
     recreate_controller_on_reset: bool = False
 
+    # ------------------------------------------------------------------
+    # Rendering backend
+    # ------------------------------------------------------------------
+    # "default" — standard AI2-THOR Controller (xvfb / local display).
+    # "cloud"   — CloudRendering (EGL-based, no DISPLAY, Vulkan ICD).
+    render_backend: str = "default"
+
+    _VALID_BACKENDS = frozenset({"default", "cloud"})
+
+    def __post_init__(self) -> None:
+        if self.render_backend not in self._VALID_BACKENDS:
+            raise ValueError(
+                f"render_backend must be one of "
+                f"{sorted(self._VALID_BACKENDS)}, "
+                f"got {self.render_backend!r}"
+            )
+
 
 class ThorEnvAdapter:
     """Adapter implementing the GPE-Nav EnvInterface over AI2-THOR.
@@ -233,6 +250,10 @@ class ThorEnvAdapter:
 
         if self.config.quality is not None:
             kwargs["quality"] = self.config.quality
+
+        if self.config.render_backend == "cloud":
+            from ai2thor.platform import CloudRendering
+            kwargs["platform"] = CloudRendering
 
         return Controller(**kwargs)
 

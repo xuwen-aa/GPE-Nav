@@ -35,6 +35,7 @@ import copy
 import importlib
 import json
 import math
+import os
 import platform
 import sys
 import time
@@ -143,16 +144,91 @@ def has_any_visible_flag(event: Any) -> bool:
     return any("visible" in obj for obj in event.metadata.get("objects", []))
 
 
-def teleport_to_pose(controller: Any, pose: Dict[str, Any]) -> Any:
-    # AI2-THOR 2.7.2 is more reliable with x/y/z + rotation-y style.
-    # The newer dict-style TeleportFull signature may raise NullReferenceException.
-    return controller.step(
-        action="TeleportFull",
-        x=pose["position"]["x"],
-        y=pose["position"]["y"],
-        z=pose["position"]["z"],
-        rotation=pose["rotation"]["y"],
-        horizon=pose["cameraHorizon"],
+def teleport_to_pose(
+    controller: Any, pose: Dict[str, Any]
+) -> Tuple[Any, str]:
+    """Teleport the agent to *pose*, trying multiple API signatures.
+
+    AI2-THOR TeleportFull argument conventions have changed across
+    versions.  This function tries each known signature in order and
+    returns the first one that succeeds.
+
+    Returns:
+        (event, signature_name) where *signature_name* identifies
+        which argument style was used.
+
+    Raises:
+        RuntimeError: If every signature failed.
+    """
+    standing = pose.get("isStanding", True)
+    pos = pose["position"]
+    rot = pose["rotation"]
+
+    # Each entry: (name, kwargs)
+    candidates: List[Tuple[str, Dict[str, Any]]] = [
+        (
+            "dict_position_rotation_horizon_standing",
+            dict(
+                action="TeleportFull",
+                position=pos,
+                rotation=rot,
+                horizon=pose["cameraHorizon"],
+                standing=standing,
+            ),
+        ),
+        (
+            "dict_position_rotation_horizon_isStanding",
+            dict(
+                action="TeleportFull",
+                position=pos,
+                rotation=rot,
+                horizon=pose["cameraHorizon"],
+                isStanding=standing,
+            ),
+        ),
+        (
+            "scalar_xyz_rotation_horizon",
+            dict(
+                action="TeleportFull",
+                x=pos["x"],
+                y=pos["y"],
+                z=pos["z"],
+                rotation=rot["y"],
+                horizon=pose["cameraHorizon"],
+            ),
+        ),
+        (
+            "scalar_xyz_rotation_horizon_standing",
+            dict(
+                action="TeleportFull",
+                x=pos["x"],
+                y=pos["y"],
+                z=pos["z"],
+                rotation=rot["y"],
+                horizon=pose["cameraHorizon"],
+                standing=standing,
+            ),
+        ),
+    ]
+
+    errors: List[str] = []
+
+    for name, kwargs in candidates:
+        try:
+            event = controller.step(**kwargs)
+        except Exception as exc:
+            errors.append(f"{name}: {exc}")
+            continue
+
+        if event.metadata.get("lastActionSuccess", True):
+            return event, name
+        else:
+            err_msg = event.metadata.get("errorMessage", "")
+            errors.append(f"{name}: lastActionSuccess=False, errorMessage={err_msg}")
+            # keep trying — maybe another signature works
+
+    raise RuntimeError(
+        "All TeleportFull signatures failed:\n" + "\n".join(f"  - {e}" for e in errors)
     )
 
 
@@ -226,6 +302,10 @@ def make_controller(args: argparse.Namespace) -> Any:
 
     if args.quality:
         kwargs["quality"] = args.quality
+
+    if args.platform == "cloud":
+        from ai2thor.platform import CloudRendering
+        kwargs["platform"] = CloudRendering
 
     return Controller(**kwargs)
 
@@ -319,11 +399,15 @@ def check_teleport(report: Dict[str, Any], controller: Any) -> None:
     try:
         start_pose = pose_from_event(controller.last_event)
         controller.step(action="RotateRight")
-        teleport_event = teleport_to_pose(controller, start_pose)
+        teleport_event, teleport_sig = teleport_to_pose(controller, start_pose)
         restored_pose = pose_from_event(teleport_event)
         ok = pose_close(start_pose, restored_pose)
         if ok and teleport_event.metadata.get("lastActionSuccess", True):
-            _mark_ok(c, "TeleportFull restored pose consistently.", restored_pose=restored_pose)
+            _mark_ok(
+                c, "TeleportFull restored pose consistently.",
+                restored_pose=restored_pose,
+                teleport_signature=teleport_sig,
+            )
         else:
             _mark_fail(
                 c,
@@ -350,7 +434,7 @@ def check_deterministic_replay(report: Dict[str, Any], controller: Any) -> None:
         depth1 = copy.deepcopy(getattr(event1, "depth_frame", None))
         visible1 = visible_object_signature(event1)
 
-        teleport_to_pose(controller, start_pose)
+        teleport_to_pose(controller, start_pose)  # discard tuple
 
         event2 = run_action_sequence(controller, action_seq)
         pose2 = pose_from_event(event2)
@@ -439,7 +523,37 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--width", type=int, default=300)
     parser.add_argument("--height", type=int, default=300)
     parser.add_argument("--quality", default=None, help="Optional AI2-THOR quality setting, e.g. Low.")
+    parser.add_argument(
+        "--platform", choices=["default", "cloud"], default="default",
+        help="AI2-THOR rendering backend: 'default' (local) or 'cloud' (CloudRendering).",
+    )
     return parser.parse_args()
+
+
+def _collect_env_info(args: argparse.Namespace) -> Dict[str, Any]:
+    """Gather environment / backend metadata for the report."""
+    # ai2thor version
+    ai2thor_ver = None
+    try:
+        import ai2thor
+        ai2thor_ver = getattr(ai2thor, "__version__", None)
+    except Exception:
+        pass
+
+    return {
+        "platform_argument": args.platform,
+        "render_backend": "CloudRendering" if args.platform == "cloud" else "default",
+        "DISPLAY": os.environ.get("DISPLAY"),
+        "VK_ICD_FILENAMES": os.environ.get("VK_ICD_FILENAMES"),
+        "XDG_RUNTIME_DIR": os.environ.get("XDG_RUNTIME_DIR"),
+        "CUDA_VISIBLE_DEVICES": os.environ.get("CUDA_VISIBLE_DEVICES"),
+        "NVIDIA_VISIBLE_DEVICES": os.environ.get("NVIDIA_VISIBLE_DEVICES"),
+        "NVIDIA_DRIVER_CAPABILITIES": os.environ.get("NVIDIA_DRIVER_CAPABILITIES"),
+        "ai2thor_version": ai2thor_ver,
+        "python_executable": sys.executable,
+        "python_version": sys.version,
+        "host_platform": platform.platform(),
+    }
 
 
 def main() -> int:
@@ -450,6 +564,7 @@ def main() -> int:
         "python": sys.version,
         "platform": platform.platform(),
         "args": vars(args),
+        "environment": _collect_env_info(args),
         "checks": [],
         "summary": {},
     }
@@ -474,6 +589,7 @@ def main() -> int:
     summarize(report)
 
     output_path = Path(args.output)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
 
     print(json.dumps(report["summary"], indent=2, ensure_ascii=False))
