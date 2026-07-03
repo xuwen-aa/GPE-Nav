@@ -72,6 +72,15 @@ def _parse_args(argv: List[str]) -> argparse.Namespace:
     parser.add_argument(
         "--checkpoint-dir", type=str, default="outputs/checkpoints",
     )
+    parser.add_argument(
+        "--val-samples", type=str, default=None,
+        help="Optional path to validation samples pickle.",
+    )
+    parser.add_argument(
+        "--save-best-by", type=str, default="val_acc",
+        choices=["train_loss", "val_loss", "val_acc"],
+        help="Metric for selecting best checkpoint.",
+    )
     return parser.parse_args(argv)
 
 
@@ -97,6 +106,24 @@ def main(argv: Optional[List[str]] = None) -> None:
         collate_fn=single_sample_collate,
     )
 
+    # 2b.  Validation dataset (optional)
+    val_loader = None
+    if args.val_samples:
+        val_path = Path(args.val_samples)
+        if not val_path.is_file():
+            print(f"Error: val samples file not found: {val_path}", file=sys.stderr)
+            sys.exit(1)
+        print(f"Loading val samples from {val_path} ...")
+        val_samples: List[TrainingSample] = load_samples_pickle(val_path)
+        print(f"  val samples: {len(val_samples)}")
+        val_dataset = FrontierRankingDataset(val_samples)
+        val_loader = torch.utils.data.DataLoader(
+            val_dataset,
+            batch_size=1,
+            shuffle=False,
+            collate_fn=single_sample_collate,
+        )
+
     # 3.  Model
     model = GoalConditionedFrontierRanker()
     print(f"  model params: {sum(p.numel() for p in model.parameters()):,}")
@@ -115,8 +142,11 @@ def main(argv: Optional[List[str]] = None) -> None:
 
     # 5.  Train
     print(f"\nTraining for {args.epochs} epoch(s) ...")
-    result = trainer.fit(loader)
+    result = trainer.fit(loader, val_loader=val_loader,
+                         save_best_by=args.save_best_by)
     print(f"  best train loss: {result['best_train_loss']:.6f}")
+    if result.get("best_val_acc_at_1") is not None:
+        print(f"  best val acc@1: {result['best_val_acc_at_1']:.4f}")
 
     # 6.  Save metrics
     metrics_path = Path(args.checkpoint_dir) / "metrics.json"

@@ -271,10 +271,11 @@ class FrontierRankerTrainer:
         self,
         dataloader: torch.utils.data.DataLoader,
     ) -> Dict[str, Any]:
-        """Evaluate on a validation set.  Returns avg loss."""
+        """Evaluate on a validation set.  Returns avg loss + Rank Acc@1."""
         self.model.eval()
         total_loss = 0.0
         num_steps = 0
+        num_correct = 0
 
         with torch.no_grad():
             for sample in dataloader:
@@ -286,9 +287,18 @@ class FrontierRankerTrainer:
                 total_loss += float(loss.item())
                 num_steps += 1
 
+                # Rank Acc@1: argmax(scores) == ground-truth best frontier
+                if scores.numel() > 0:
+                    pred_top = int(torch.argmax(scores).item())
+                    gt_top = ranking_idx[0] if ranking_idx else 0
+                    if pred_top == gt_top:
+                        num_correct += 1
+
+        acc_at_1 = num_correct / max(num_steps, 1)
         return {
             "avg_loss": total_loss / max(num_steps, 1),
             "num_steps": num_steps,
+            "acc_at_1": acc_at_1,
         }
 
     # -----------------------------------------------------------------
@@ -299,30 +309,79 @@ class FrontierRankerTrainer:
         self,
         train_loader: torch.utils.data.DataLoader,
         val_loader: Optional[torch.utils.data.DataLoader] = None,
+        save_best_by: str = "val_acc",
     ) -> Dict[str, Any]:
-        """Run full training loop.  Returns collected metrics."""
+        """Run full training loop.  Returns one metric dict per epoch."""
+        # Fallback: if no val, can't use val_* for best selection
+        if val_loader is None and save_best_by in ("val_acc", "val_loss"):
+            save_best_by = "train_loss"
+
         all_metrics: List[Dict[str, Any]] = []
+        best_score: Optional[float] = None
+        ckpt_dir = Path(self.config.checkpoint_dir)
 
         for epoch in range(self.config.epochs):
             train_metrics = self.train_one_epoch(train_loader, epoch)
-            all_metrics.append({"phase": "train", **train_metrics})
 
+            # --- Validation ---
+            val_metrics = None
             if val_loader is not None:
                 val_metrics = self.evaluate(val_loader)
-                all_metrics.append({"phase": "val", **val_metrics})
+
+            # --- One dict per epoch (aligned for Figure 4) ---
+            epoch_record: Dict[str, Any] = {
+                "epoch": epoch,
+                "train_loss": train_metrics["avg_loss"],
+                "train_num_steps": train_metrics["num_steps"],
+                "val_loss": (
+                    val_metrics["avg_loss"] if val_metrics else None
+                ),
+                "val_acc_at_1": (
+                    val_metrics["acc_at_1"] if val_metrics else None
+                ),
+                "val_num_steps": (
+                    val_metrics["num_steps"] if val_metrics else None
+                ),
+            }
+            all_metrics.append(epoch_record)
+
+            # --- Best checkpoint ---
+            if save_best_by == "val_acc":
+                current = val_metrics["acc_at_1"]
+            elif save_best_by == "val_loss":
+                current = val_metrics["avg_loss"]
+            else:
+                current = train_metrics["avg_loss"]
+
+            is_acc = save_best_by in ("val_acc",)
+            is_better = (
+                best_score is None
+                or (is_acc and current > best_score)
+                or (not is_acc and current < best_score)
+            )
+            if is_better:
+                best_score = current
+                self.save_checkpoint(
+                    ckpt_dir / "frontier_ranker_best.pt",
+                    extra={"epoch": epoch, save_best_by: float(current)},
+                )
 
         # Save final checkpoint
-        ckpt_path = str(
-            Path(self.config.checkpoint_dir) / "frontier_ranker_last.pt"
-        )
-        self.save_checkpoint(ckpt_path)
+        self.save_checkpoint(ckpt_dir / "frontier_ranker_last.pt")
 
         return {
             "epochs": self.config.epochs,
             "best_train_loss": min(
-                m["avg_loss"]
-                for m in all_metrics
-                if m.get("phase") == "train"
+                m["train_loss"] for m in all_metrics
+            ),
+            "best_val_acc_at_1": (
+                max(
+                    m["val_acc_at_1"]
+                    for m in all_metrics
+                    if m["val_acc_at_1"] is not None
+                )
+                if val_loader is not None
+                else None
             ),
             "metrics": all_metrics,
         }

@@ -94,16 +94,15 @@ def path_to_actions(
         target_yaw = direction_to_rotation((dr, dc))
         delta_yaw = _shortest_rotation_delta(current_yaw, target_yaw)
 
-        # Rotate to face the target direction
-        while abs(delta_yaw) > 1e-6:
-            if delta_yaw > 0:
-                actions.append("RotateRight")
-                current_yaw = (current_yaw + angle) % 360.0
-                delta_yaw -= angle
-            else:
-                actions.append("RotateLeft")
-                current_yaw = (current_yaw - angle) % 360.0
-                delta_yaw += angle
+        # Rotate to face the target direction — bounded integer steps
+        n_turns = int(round(abs(delta_yaw) / angle))
+        n_turns = min(n_turns, 4)  # hard cap: at most 4 × 90°
+        if delta_yaw > 0:
+            actions.extend(["RotateRight"] * n_turns)
+            current_yaw = (current_yaw + angle * n_turns) % 360.0
+        else:
+            actions.extend(["RotateLeft"] * n_turns)
+            current_yaw = (current_yaw - angle * n_turns) % 360.0
 
         # Move forward
         actions.append("MoveAhead")
