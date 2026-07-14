@@ -2,32 +2,27 @@
 evaluation/success_criterion.py
 ================================
 
-Single definition of "did this ObjectNav episode succeed", shared by:
+Single definition of ObjectNav success primitives.
 
-  - evaluation/run_eval_standalone.py   (Decision 3: dev-stage eval)
-  - adapters/agent_task_adapter.py      (Decision 4: AllenAct eval, stage a)
+This module keeps the original stop-based ObjectNav success definition:
 
-and providing the primitive (`target_visible`) reused by:
+    strict success = Done/End/Stop action AND target visible
 
-  - labeling/progress_metrics.py        (Module 4, I_goal(f_k) -- Sec 7.1
-                                          of GPE-Nav_Module4_Learning_Design)
+and additionally provides a ranker-ablation success primitive:
 
-Rationale (configs/allenact.yaml, Decision 3):
-standalone and AllenAct eval must report comparable SR/SPL, so "is the
-target visible" and "did the episode succeed" must each be defined exactly
-once, not reimplemented per runner.
+    visible-and-close success = target visible AND agent is within a distance
+    threshold of the nearest visible target instance
 
-This module depends ONLY on raw AI2-THOR `event.metadata` dicts (plain
-dict/list/float -- no ai2thor or allenact imports), so it can be imported
-from labeling/ without violating the "core does not know AllenAct"
-boundary in configs/allenact.yaml.
+The second definition is useful for closed-loop frontier-ranker ablation,
+where we want to measure whether the ranker guides the agent to the target
+region without conflating ranking quality with a separate stop-action policy.
 """
 
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Dict, Tuple
+from typing import Dict, Optional, Tuple
 
 
 # =============================================================================
@@ -36,27 +31,27 @@ from typing import Dict, Tuple
 
 @dataclass
 class SuccessCriterionConfig:
-    """Mirrors evaluation.success_criterion in configs/allenact.yaml.
+    """Configuration for ObjectNav success and visibility checks.
+
+    distance_threshold:
+      Distance threshold in meters. The default 1.5 m matches the common
+      AI2-THOR visibilityDistance setting used by the controller.
 
     visibility_rule:
-      "ai2thor_visible_flag" (default, preferred) -- relies on AI2-THOR's
-          own `object["visible"]` flag, which already accounts for the
-          controller's `visibilityDistance`, occlusion, and field of view.
-          Requires the controller to have been constructed with a
-          `visibilityDistance` matching `distance_threshold`.
+      "ai2thor_visible_flag" (default) -- relies on AI2-THOR's
+          object["visible"] flag, which accounts for field of view,
+          occlusion, and the controller visibility distance.
 
-      "distance_only" -- fallback for paths where the `visible` flag is
-          unavailable or untrusted (per thor_compat_report.json). Computes
-          planar Euclidean distance from agent to object and ignores
-          occlusion/FOV. Strictly weaker than "ai2thor_visible_flag";
-          using this changes what SR means, so it must be recorded in the
-          run's report.
+      "distance_only" -- fallback mode that checks planar distance only and
+          ignores field of view / occlusion. This should be recorded if used,
+          because it changes the meaning of SR.
+
+    done_actions:
+      Actions that count as a stop signal for strict ObjectNav success.
 
     category_aliases:
-      Maps a dataset target-category name to the AI2-THOR `objectType`
-      string(s) that count as a match, e.g. {"AlarmClock": ("AlarmClock",)}.
-      If a category has no entry, the category name itself is used as the
-      objectType.
+      Maps a dataset target category name to one or more AI2-THOR objectType
+      strings. If a category has no entry, the category name itself is used.
     """
 
     distance_threshold: float = 1.5
@@ -66,9 +61,10 @@ class SuccessCriterionConfig:
 
     @classmethod
     def from_yaml_dict(cls, success_criterion_section: dict) -> "SuccessCriterionConfig":
-        """Build from the `evaluation.success_criterion` mapping loaded
-        from configs/allenact.yaml. Unknown / missing keys fall back to
-        defaults above."""
+        """Build from an evaluation.success_criterion YAML mapping.
+
+        Unknown or missing keys fall back to defaults above.
+        """
         sc = success_criterion_section or {}
         return cls(
             distance_threshold=float(sc.get("distance_threshold", 1.5)),
@@ -84,51 +80,191 @@ _DEFAULT_CONFIG = SuccessCriterionConfig()
 
 
 # =============================================================================
-# Core primitives
+# Internal helpers
 # =============================================================================
 
 def _matching_object_types(
-    target_category: str, config: SuccessCriterionConfig
+    target_category: str,
+    config: SuccessCriterionConfig,
 ) -> Tuple[str, ...]:
     return config.category_aliases.get(target_category, (target_category,))
 
+
+def _agent_position(metadata: dict) -> Optional[dict]:
+    agent = metadata.get("agent", {})
+    if not isinstance(agent, dict):
+        return None
+    pos = agent.get("position", {})
+    if not isinstance(pos, dict):
+        return None
+    try:
+        return {
+            "x": float(pos.get("x", 0.0)),
+            "y": float(pos.get("y", 0.0)),
+            "z": float(pos.get("z", 0.0)),
+        }
+    except Exception:
+        return None
+
+
+def _object_position(obj: dict) -> Optional[dict]:
+    """Return an object center position from AI2-THOR metadata."""
+    pos = obj.get("position")
+    if not isinstance(pos, dict):
+        bbox = obj.get("axisAlignedBoundingBox") or obj.get("objectOrientedBoundingBox") or {}
+        center = bbox.get("center") if isinstance(bbox, dict) else None
+        pos = center if isinstance(center, dict) else None
+
+    if not isinstance(pos, dict):
+        return None
+
+    try:
+        return {
+            "x": float(pos.get("x", 0.0)),
+            "y": float(pos.get("y", 0.0)),
+            "z": float(pos.get("z", 0.0)),
+        }
+    except Exception:
+        return None
+
+
+def _xz_distance(a: dict, b: dict) -> float:
+    return math.hypot(float(a["x"]) - float(b["x"]), float(a["z"]) - float(b["z"]))
+
+
+# =============================================================================
+# Visibility primitives
+# =============================================================================
 
 def target_visible(
     metadata: dict,
     target_category: str,
     config: SuccessCriterionConfig = _DEFAULT_CONFIG,
 ) -> bool:
-    """Is any instance of `target_category` visible right now?
+    """Return whether any instance of target_category is visible.
 
-    This is the I_goal(f_k) primitive from Module 4 (Sec 7.1): used both
-    during counterfactual rollouts (labeling/progress_metrics.py) and at
-    episode end (is_objectnav_success, below). `metadata` is
-    `controller.last_event.metadata`.
+    In the default ai2thor_visible_flag mode, this uses object["visible"].
+    In distance_only mode, this returns true when the target is within
+    config.distance_threshold in planar distance.
     """
     object_types = _matching_object_types(target_category, config)
     objects = metadata.get("objects", [])
 
     if config.visibility_rule == "ai2thor_visible_flag":
         return any(
-            obj.get("objectType") in object_types and obj.get("visible", False)
+            obj.get("objectType") in object_types and bool(obj.get("visible", False))
             for obj in objects
         )
 
     if config.visibility_rule == "distance_only":
-        agent_pos = metadata["agent"]["position"]
+        agent_pos = _agent_position(metadata)
+        if agent_pos is None:
+            return False
+
         for obj in objects:
             if obj.get("objectType") not in object_types:
                 continue
-            obj_pos = obj["position"]
-            dist = math.hypot(
-                agent_pos["x"] - obj_pos["x"], agent_pos["z"] - obj_pos["z"]
-            )
-            if dist <= config.distance_threshold:
+            obj_pos = _object_position(obj)
+            if obj_pos is None:
+                continue
+            if _xz_distance(agent_pos, obj_pos) <= float(config.distance_threshold):
                 return True
         return False
 
     raise ValueError(f"Unknown visibility_rule: {config.visibility_rule!r}")
 
+
+def nearest_visible_target_distance(
+    metadata: dict,
+    target_category: str,
+    config: SuccessCriterionConfig = _DEFAULT_CONFIG,
+) -> Optional[float]:
+    """Return distance to the nearest visible target instance.
+
+    Returns None when no target instance is visible or when distance cannot be
+    computed from metadata.
+
+    Distance source priority:
+      1. AI2-THOR obj["distance"] if available
+      2. planar x-z distance between agent position and object position/box center
+    """
+    object_types = _matching_object_types(target_category, config)
+    agent_pos = _agent_position(metadata)
+    distances = []
+
+    for obj in metadata.get("objects", []):
+        if obj.get("objectType") not in object_types:
+            continue
+
+        # For visible-and-close success, require visual observability.
+        # In distance_only mode, this helper still returns the distance to
+        # matching objects within threshold even if visible flag is false.
+        if config.visibility_rule == "ai2thor_visible_flag":
+            if not bool(obj.get("visible", False)):
+                continue
+
+        if obj.get("distance") is not None:
+            try:
+                distances.append(float(obj["distance"]))
+                continue
+            except Exception:
+                pass
+
+        if agent_pos is None:
+            continue
+
+        obj_pos = _object_position(obj)
+        if obj_pos is None:
+            continue
+
+        distances.append(_xz_distance(agent_pos, obj_pos))
+
+    if not distances:
+        return None
+
+    return float(min(distances))
+
+
+def target_visible_and_close(
+    metadata: dict,
+    target_category: str,
+    config: SuccessCriterionConfig = _DEFAULT_CONFIG,
+) -> bool:
+    """Return whether the target is visible and close enough.
+
+    This is the closed-loop ranker-ablation success primitive:
+        target visible AND nearest visible target distance <= threshold.
+
+    In ai2thor_visible_flag mode, object["visible"] ensures field-of-view and
+    occlusion constraints; the additional distance check makes the success
+    condition explicit and easy to report.
+    """
+    if config.visibility_rule == "ai2thor_visible_flag":
+        if not target_visible(metadata, target_category, config):
+            return False
+
+    d = nearest_visible_target_distance(metadata, target_category, config)
+    if d is None:
+        return False
+
+    return d <= float(config.distance_threshold)
+
+
+def visible_and_close_success_info(
+    metadata: dict,
+    target_category: str,
+    config: SuccessCriterionConfig = _DEFAULT_CONFIG,
+) -> Tuple[bool, bool, Optional[float]]:
+    """Return (visible, visible_and_close_success, nearest_visible_distance)."""
+    visible = target_visible(metadata, target_category, config)
+    dist = nearest_visible_target_distance(metadata, target_category, config)
+    success = bool(visible and dist is not None and dist <= float(config.distance_threshold))
+    return visible, success, dist
+
+
+# =============================================================================
+# Episode-level success definitions
+# =============================================================================
 
 def is_objectnav_success(
     metadata: dict,
@@ -136,21 +272,36 @@ def is_objectnav_success(
     action_taken: str,
     config: SuccessCriterionConfig = _DEFAULT_CONFIG,
 ) -> bool:
-    """Episode-level success: the agent issued a stop signal AND the
-    target category is visible at that moment.
+    """Strict ObjectNav success.
 
-    `action_taken` is the action executed on the final step (e.g. "Done").
-    If it is not in `config.done_actions`, the episode is a failure
-    regardless of visibility (this matches the standard ObjectNav protocol:
-    reaching the target without signalling completion does not count).
+    Success requires both:
+      1. the agent issued a stop signal, and
+      2. the target category is visible at that moment.
+
+    This keeps the original protocol-compatible behavior.
     """
     if action_taken not in config.done_actions:
         return False
     return target_visible(metadata, target_category, config)
 
 
+def is_objectnav_visible_close_success(
+    metadata: dict,
+    target_category: str,
+    config: SuccessCriterionConfig = _DEFAULT_CONFIG,
+) -> bool:
+    """Ranker-ablation success without requiring a Stop/Done action.
+
+    This is intended for closed-loop frontier-ranking diagnostics:
+        success = target visible AND close enough.
+
+    It should be reported separately from strict stop-based success.
+    """
+    return target_visible_and_close(metadata, target_category, config)
+
+
 # =============================================================================
-# Self-test (no ai2thor / allenact required)
+# Self-test
 # =============================================================================
 
 if __name__ == "__main__":
@@ -158,16 +309,24 @@ if __name__ == "__main__":
         "agent": {"position": {"x": 0.0, "y": 0.9, "z": 0.0}},
         "objects": [
             {"objectType": "AlarmClock", "visible": True,
+             "distance": 1.0,
              "position": {"x": 1.0, "y": 0.5, "z": 0.0}},
             {"objectType": "Bed", "visible": True,
              "position": {"x": 0.5, "y": 0.5, "z": 0.5}},
+        ],
+    }
+    visible_far_meta = {
+        "agent": {"position": {"x": 0.0, "y": 0.9, "z": 0.0}},
+        "objects": [
+            {"objectType": "AlarmClock", "visible": True,
+             "position": {"x": 5.0, "y": 0.5, "z": 5.0}},
         ],
     }
     not_visible_meta = {
         "agent": {"position": {"x": 0.0, "y": 0.9, "z": 0.0}},
         "objects": [
             {"objectType": "AlarmClock", "visible": False,
-             "position": {"x": 5.0, "y": 0.5, "z": 5.0}},
+             "position": {"x": 1.0, "y": 0.5, "z": 0.0}},
         ],
     }
 
@@ -176,28 +335,26 @@ if __name__ == "__main__":
     assert target_visible(visible_meta, "AlarmClock", cfg) is True
     assert target_visible(not_visible_meta, "AlarmClock", cfg) is False
 
-    # Success requires both: done action AND visibility.
+    # Strict success requires Done/Stop and visibility.
     assert is_objectnav_success(visible_meta, "AlarmClock", "Done", cfg) is True
     assert is_objectnav_success(visible_meta, "AlarmClock", "MoveAhead", cfg) is False
     assert is_objectnav_success(not_visible_meta, "AlarmClock", "Done", cfg) is False
 
-    # distance_only fallback, using not_visible_meta where the object is far away.
-    far_cfg = SuccessCriterionConfig(visibility_rule="distance_only", distance_threshold=1.5)
-    assert target_visible(not_visible_meta, "AlarmClock", far_cfg) is False
+    # Visible-and-close success does not require Stop/Done.
+    assert is_objectnav_visible_close_success(visible_meta, "AlarmClock", cfg) is True
+    assert is_objectnav_visible_close_success(visible_far_meta, "AlarmClock", cfg) is False
+    assert is_objectnav_visible_close_success(not_visible_meta, "AlarmClock", cfg) is False
 
-    near_meta = {
-        "agent": {"position": {"x": 0.0, "y": 0.9, "z": 0.0}},
-        "objects": [
-            {"objectType": "AlarmClock", "visible": False,
-             "position": {"x": 1.0, "y": 0.5, "z": 0.0}},
-        ],
-    }
-    assert target_visible(near_meta, "AlarmClock", far_cfg) is True
+    # distance_only fallback.
+    near_cfg = SuccessCriterionConfig(visibility_rule="distance_only", distance_threshold=1.5)
+    assert target_visible(not_visible_meta, "AlarmClock", near_cfg) is True
+    assert is_objectnav_visible_close_success(not_visible_meta, "AlarmClock", near_cfg) is True
 
     # category_aliases
     alias_cfg = SuccessCriterionConfig(
         category_aliases={"Clock": ("AlarmClock", "DigitalClock")}
     )
     assert target_visible(visible_meta, "Clock", alias_cfg) is True
+    assert is_objectnav_visible_close_success(visible_meta, "Clock", alias_cfg) is True
 
     print("All success_criterion self-tests passed.")

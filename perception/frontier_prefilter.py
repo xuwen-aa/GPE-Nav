@@ -60,6 +60,12 @@ class FrontierPrefilter:
 
     def __init__(self, config: Optional[FrontierPrefilterConfig] = None) -> None:
         self.config = config or FrontierPrefilterConfig()
+        self.last_debug = {
+            "input_count": 0,
+            "kept_count": 0,
+            "truncated_count": 0,
+            "k_max": int(self.config.k_max),
+        }
 
     # -------------------------------------------------------------------------
     # Public API
@@ -87,18 +93,37 @@ class FrontierPrefilter:
         Returns:
             List of at most k_max FrontierFeatures, sorted by priority.
         """
+        input_count = len(frontiers) if frontiers else 0
         if not frontiers or k_max <= 0:
+            self.last_debug = {
+                "input_count": int(input_count),
+                "kept_count": 0,
+                "truncated_count": int(input_count),
+                "k_max": int(k_max),
+            }
             return []
 
         k = min(k_max, len(frontiers))
 
-        # Build sort key tuples
+        # Build sort key tuples. The prefilter does not reject candidates for
+        # geometry, reachability, semantic content, or blocked-cell proximity;
+        # it only imposes a deterministic top-k order.
         scored: List[FrontierFeatures] = sorted(
             frontiers,
             key=lambda f: self._sort_key(f, pose),
         )
+        kept = scored[:k]
+        self.last_debug = {
+            "input_count": int(len(frontiers)),
+            "kept_count": int(len(kept)),
+            "truncated_count": int(max(0, len(frontiers) - len(kept))),
+            "k_max": int(k_max),
+        }
+        return kept
 
-        return scored[:k]
+    def get_last_debug(self) -> dict:
+        """Return diagnostics from the most recent prefilter call."""
+        return dict(self.last_debug)
 
     # -------------------------------------------------------------------------
     # Internal helpers

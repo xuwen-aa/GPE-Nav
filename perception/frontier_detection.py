@@ -49,9 +49,9 @@ class FrontierDetectionConfig:
             many cells to the agent (reduces noisy, immediate frontiers).
     """
 
-    min_cluster_cells: int = 5
+    min_cluster_cells: int = 3
     connectivity: int = 8
-    min_frontier_distance_cells: int = 2
+    min_frontier_distance_cells: int = 1
 
 
 # =============================================================================
@@ -97,6 +97,16 @@ class FrontierDetector:
 
     def __init__(self, config: Optional[FrontierDetectionConfig] = None) -> None:
         self.config = config or FrontierDetectionConfig()
+        # Online-observable diagnostics only. This is intentionally not used
+        # by the model or ranking policy.
+        self.last_debug = {
+            "raw_frontier_cells": 0,
+            "frontier_cells_after_agent_mask": 0,
+            "raw_cluster_count": 0,
+            "kept_cluster_count": 0,
+            "discarded_small_cluster_count": 0,
+            "discarded_small_cluster_cells": 0,
+        }
 
     # -------------------------------------------------------------------------
     # Public API
@@ -111,22 +121,67 @@ class FrontierDetector:
         """
         cfg = self.config
 
-        # 1.  Find frontier cells
+        # 1. Find frontier cells.
         frontier_mask = self._find_frontier_cells(occupancy)
+        raw_frontier_cells = int(np.count_nonzero(frontier_mask))
 
-        # 2.  Filter cells too close to the agent
+        # 2. Filter only the immediate agent neighbourhood. In small iTHOR
+        # rooms, a radius of two cells can erase most newly observed frontiers.
         agent_row, agent_col = occupancy.world_to_grid(pose.x, pose.z)
         if cfg.min_frontier_distance_cells > 0:
             frontier_mask = self._mask_near_agent(
-                frontier_mask, agent_row, agent_col, cfg.min_frontier_distance_cells
+                frontier_mask,
+                agent_row,
+                agent_col,
+                cfg.min_frontier_distance_cells,
             )
+        masked_frontier_cells = int(np.count_nonzero(frontier_mask))
 
-        # 3.  Connected-component clustering
-        clusters = self._cluster_frontier_cells(
-            frontier_mask, occupancy, cfg.connectivity, cfg.min_cluster_cells
+        # 3. Cluster all components first, then apply the minimum-size rule.
+        # This lets us distinguish "no frontier cells" from "clusters were
+        # present but removed as too small".
+        all_clusters = self._cluster_frontier_cells(
+            frontier_mask,
+            occupancy,
+            cfg.connectivity,
+            min_cells=1,
         )
+        clusters = [
+            cluster
+            for cluster in all_clusters
+            if len(cluster.cells) >= cfg.min_cluster_cells
+        ]
+        discarded = [
+            cluster
+            for cluster in all_clusters
+            if len(cluster.cells) < cfg.min_cluster_cells
+        ]
+
+        self.last_debug = {
+            "raw_frontier_cells": raw_frontier_cells,
+            "frontier_cells_after_agent_mask": masked_frontier_cells,
+            "raw_cluster_count": int(len(all_clusters)),
+            "kept_cluster_count": int(len(clusters)),
+            "discarded_small_cluster_count": int(len(discarded)),
+            "discarded_small_cluster_cells": int(
+                sum(len(cluster.cells) for cluster in discarded)
+            ),
+            "min_cluster_cells": int(cfg.min_cluster_cells),
+            "min_frontier_distance_cells": int(
+                cfg.min_frontier_distance_cells
+            ),
+            "connectivity": int(cfg.connectivity),
+        }
 
         return clusters
+
+    def get_last_debug(self) -> dict:
+        """Return diagnostics from the most recent detection call.
+
+        The returned values are computed only from the online occupancy map and
+        are safe to serialize for debugging/evaluation.
+        """
+        return dict(self.last_debug)
 
     # -------------------------------------------------------------------------
     # Frontier cell detection

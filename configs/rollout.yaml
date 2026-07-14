@@ -29,3 +29,26 @@ rollout:
 
   # Output
   output_dir: "outputs/label_dataset/"
+
+# Online inference-only target navigation. This section is not used by the
+# oracle label builder and does not change ranker training.
+target_navigation:
+  enabled: true
+  recovery_horizon: 12
+  turn_threshold_deg: 20.0
+  close_distance: 1.5
+  max_consecutive_move_failures: 2
+  scan_turns_after_recovery: 4
+
+# Inference-only local target navigation
+target_navigation:
+  enabled: true
+  recovery_horizon: 20
+  turn_threshold_deg: 25.0
+  close_distance: 1.0
+  max_consecutive_move_failures: 2
+  max_takeover_steps: 160
+  no_progress_window: 24
+  progress_epsilon: 0.03
+  max_bypass_attempts: 4
+  bypass_forward_steps: 2

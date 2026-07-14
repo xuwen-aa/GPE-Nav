@@ -5,6 +5,9 @@ __pycache__/
 *.egg-info/
 dist/
 build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
 
 # Virtual environment
 .venv/
@@ -13,13 +16,60 @@ venv/
 # IDE
 .vscode/
 .idea/
+.ipynb_checkpoints/
 *.swp
 *.swo
+*.bak
+*.bak_*
 
 # Project outputs (generated data, not source)
 outputs/
+data/
+tmp/
+logs/
 *.json
 !configs/*.json
+*.jsonl
+*.csv
+*.log
+*.npy
+*.npz
+*.pkl
+*.pickle
+
+# Model checkpoints and downloaded archives
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.tar
+*.tar.gz
+*.tgz
+*.zip
+*.7z
+
+# Local experiment orchestration and baseline reproduction workspace
+scripts/
+reproduced_baselines/
+run_*.sh
+
+# Files intentionally kept local but excluded from the public repository
+visualization/
+configs/allenact.yaml
+configs/output.yaml
+configs/visualization.yaml
+
+# Local paper-review, handoff, and scratch material
+work_*.txt
+*_handoff.md
+gpe_nav_experiment_code_file_plan.md
+PROJECT_STATUS.md
+
+# Local credentials and machine-specific helpers
+autodl.txt
+*_askpass.cmd
+.env
+.env.*
 
 # OS
 .DS_Store
