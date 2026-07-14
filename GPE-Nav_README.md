@@ -1,6 +1,6 @@
 # GPE-Nav
 
-GPE-Nav is an exploration framework for Object Goal Navigation (ObjectNav) in unknown indoor environments. It focuses on the target-invisible stage, in which the target object has not yet appeared in the agent's field of view.
+GPE-Nav is an exploration module for Object Goal Navigation (ObjectNav) in unknown indoor environments. It focuses on the target-invisible stage, in which the target object has not yet appeared in the agent's field of view.
 
 Instead of directly predicting low-level actions or continuously maintaining a dense semantic map, GPE-Nav formulates target-invisible exploration as a **goal-conditioned frontier-ranking problem**. From online RGB-D observations, the agent builds a lightweight topological decision graph and ranks the currently available frontiers according to how likely they are to lead toward the target category.
 
